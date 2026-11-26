@@ -77,7 +77,9 @@ Querii implements a tabbed concurrency model designed for comparative data analy
 - **Split-View Comparison**: Dual-pane vertical editor split allows simultaneous execution of two queries against separate tables. Left and right sidebars dynamically follow the currently focused pane.
 - **Tear-Off Windows**: Tabs can be torn off into independent native desktop windows via drag-and-drop or pop-out controls. The drag-drop handler uses a custom payload format (`application/x-querii-tab`) to prevent desktop environments from treating tab tears as file drag events (which previously created unwanted `.txt` desktop files).
 - **In-Memory Base Query Sorting**: Clicking column headers to sort does not mutate the active SQL editor text or reset the visual builder. Instead, the runtime tracks `_lastExecutedSql` per tab and synthesizes sorted queries (`ORDER BY "<col>" ASC/DESC`) in background memory, preserving the user's active workspace.
-- **Bidirectional Table Selection Synchronization**: Centralized selection state coordinates the File menu (`#modal-filelist`), Left panel selector (`#table-select`), AI context selector (`#ai-context-table-sel`), and Schema tree (`#schema-tree`). Switching tables anywhere immediately synchronizes all application surfaces.
+- **Bidirectional Table Selection & Left Menu Sync**: Centralized selection state coordinates the File menu (`#modal-filelist`), Left panel selector (`#table-select` and `#multi-table-wrap-left`), AI context selector (`#ai-context-table-sel`), and Schema tree (`#schema-tree`). Switching tabs strictly restores the reference table and multi-select state of the active tab.
+- **Smart Right-Click Copy/Paste System**: Contextual mouse event subsystem serving dual rapid actions: right-clicking any highlighted/selected text across the interface immediately copies it to the system clipboard; right-clicking inside any input, textarea, or code editor with no text selected pastes clipboard content directly at the caret, preserving native undo/redo stacks (`Ctrl+Z`) and syncing editor gutters.
+- **Fail-Safe Native IPC Clipboard Architecture**: Bypasses browser-level permission checks (preventing QtWebEngine / PyWebView permission crashes) by reading directly from native OS clipboard channels (`xclip`, `wl-paste`, `QApplication.clipboard()`, `powershell`, `pbpaste`) through the Python IPC bridge.
 
 ### 3.3. Autonomous Agentic Engine, Sequential In-Editor Runner & Live Stepper
 To assist with data discovery and autonomous table generation, Querii incorporates a localized, visual-first ReAct (Reasoning + Action) agent loop:
@@ -96,7 +98,7 @@ To assist with data discovery and autonomous table generation, Querii incorporat
   - **Google Gemini**: Auto-fallback from `gemini-2.5-flash` to `gemini-2.0-flash` on HTTP 429 quota exhaustion.
   - **NVIDIA NIM**: Native thinking tokens (`chat_template_kwargs`) with automatic HTTP 400 parameter auto-healing retries.
   - **8,192 Max Output Tokens**: High-capacity output window preventing code truncation across dense schemas.
-- **Interactive Multi-Card Chat UI**: Every generated query receives an individual card with `⚡ Auto-executed in Editor`, `📋 Copy`, `↗ Paste to Editor`, and `▶ Run in Editor` action buttons, while internal `Thought:` and `Action:` artifacts are strictly stripped from human prose.
+- **Interactive Multi-Card Chat UI & Accessible Table Search**: Every generated query receives an individual card with `⚡ Auto-executed in Editor`, `📋 Copy`, `↗ Paste to Editor`, and `▶ Run in Editor` action buttons, while internal `Thought:` and `Action:` artifacts are strictly stripped from human prose. The AI context table selector features an accessible live search filter with column metrics matching the left sidebar.
 
 ### 3.4. Continuous-Substring Token-Aware PDF Typesetting Pipeline
 To produce executive, audit-ready PDF documents from arbitrary SQL result sets without relying on third-party SaaS report builders:

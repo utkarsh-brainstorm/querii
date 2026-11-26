@@ -1793,6 +1793,63 @@ class Api:
 
         return _err("Could not access system clipboard")
 
+    def get_clipboard(self) -> dict:
+        """Read text from system clipboard with multiple robust fallbacks."""
+        # 1. Try pyperclip
+        try:
+            import pyperclip
+            val = pyperclip.paste()
+            if val is not None:
+                return _ok(str(val))
+        except Exception:
+            pass
+
+        # 2. Try PyQt6 clipboard
+        try:
+            from PyQt6.QtWidgets import QApplication
+            cb = QApplication.clipboard()
+            if cb:
+                val = cb.text()
+                if val is not None:
+                    return _ok(str(val))
+        except Exception:
+            pass
+
+        # 3. Try Linux command-line utilities
+        try:
+            import shutil, subprocess
+            if shutil.which("wl-paste"):
+                res = subprocess.run(["wl-paste", "--no-newline"], stdout=subprocess.PIPE, check=True, timeout=1)
+                return _ok(res.stdout.decode("utf-8", errors="replace"))
+            if shutil.which("xclip"):
+                res = subprocess.run(["xclip", "-selection", "clipboard", "-o"], stdout=subprocess.PIPE, check=True, timeout=1)
+                return _ok(res.stdout.decode("utf-8", errors="replace"))
+            if shutil.which("xsel"):
+                res = subprocess.run(["xsel", "--clipboard", "--output"], stdout=subprocess.PIPE, check=True, timeout=1)
+                return _ok(res.stdout.decode("utf-8", errors="replace"))
+        except Exception:
+            pass
+
+        # 4. Try macOS pbpaste
+        try:
+            import shutil, subprocess
+            if shutil.which("pbpaste"):
+                res = subprocess.run(["pbpaste"], stdout=subprocess.PIPE, check=True, timeout=1)
+                return _ok(res.stdout.decode("utf-8", errors="replace"))
+        except Exception:
+            pass
+
+        # 5. Try Windows PowerShell fallback
+        try:
+            import platform, subprocess
+            if platform.system() == "Windows":
+                res = subprocess.run(["powershell", "-command", "Get-Clipboard"], stdout=subprocess.PIPE, check=True, timeout=1)
+                return _ok(res.stdout.decode("utf-8", errors="replace").rstrip("\r\n"))
+        except Exception:
+            pass
+
+        return _ok("")
+
     # ----------------------------------------------------------------
     # CSV Editor
     # ----------------------------------------------------------------

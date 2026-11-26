@@ -174,7 +174,15 @@ jobs:
             #### 7. 🎨 Accessible High-Contrast Theme (Zero White-on-Yellow)
             - Meticulously calibrated high-contrast accessible theme eliminating all `#ffffff` on `#facc15` contrast issues across user chat bubbles, active pills, drag dropzones, and button hover states.
 
-            #### 8. 📦 Multi-Platform Native Compilations
+            #### 8. 🖱️ Smart Right-Click Context Menu & Native IPC Clipboard
+            - **Contextual Dual Mode**: Right-clicking any selected/highlighted text across the application immediately copies it to the system clipboard with toast feedback. Right-clicking inside any input, textarea, or code editor with no text selected pastes clipboard text directly at the cursor, preserving native undo/redo history (`Ctrl+Z`).
+            - **Crash-Proof Native IPC**: Bypasses browser-level permission dialogs and eliminates QtWebEngine `setFeaturePermission` crashes by reading the system clipboard directly via Python IPC (`xclip`, `wl-paste`, `QApplication.clipboard()`, `powershell`, `pbpaste`).
+
+            #### 9. 📑 Tab Reference Table State Sync & AI Context Search
+            - **Tab State Isolation**: Switching between tabs strictly isolates and restores each tab's reference table in the left menu selector (`#multi-table-wrap-left`), active table badges, and schema tree.
+            - **AI Context Search Bar**: Integrated live search input (`🔍 Search tables…`) in the AI context table popover with column counts matching the sidebar table selector.
+
+            #### 10. 📦 Multi-Platform Native Compilations
             - **Linux (x86_64)**: Lightweight pure-Python ZipApp with zero system GTK conflicts.
             - **macOS (Apple Silicon ARM64)**: Native compilation for Apple Silicon M1, M2, M3, and M4 Macs.
             - **Windows (x64)**: Inno Setup executable installer with Start Menu, Desktop shortcuts, and full uninstaller.

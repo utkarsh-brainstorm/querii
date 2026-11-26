@@ -121,6 +121,132 @@ function _fallbackDomCopy(text, successMsg) {
   return false;
 }
 
+/* ── Read from Clipboard (Cross-Platform with Native Python IPC first) ── */
+function readFromClipboard() {
+  if (typeof apiCall === 'function') {
+    return apiCall('get_clipboard').then(function(res) {
+      if (res && typeof res === 'string') return res;
+      return _browserReadClipboard();
+    }).catch(function() {
+      return _browserReadClipboard();
+    });
+  }
+  return _browserReadClipboard();
+}
+
+function _browserReadClipboard() {
+  try {
+    if (navigator.clipboard && navigator.clipboard.readText) {
+      return navigator.clipboard.readText().then(function(t) { return t || ''; }).catch(function() { return ''; });
+    }
+  } catch (e) {}
+  return Promise.resolve('');
+}
+
+/* ── Check if any text is currently selected on the interface ──────── */
+function getSelectedTextOnInterface() {
+  // 1. Check active input/textarea
+  var act = document.activeElement;
+  if (act && (act.tagName === 'INPUT' || act.tagName === 'TEXTAREA')) {
+    if (typeof act.selectionStart === 'number' && typeof act.selectionEnd === 'number') {
+      if (act.selectionEnd > act.selectionStart) {
+        var txt = act.value.substring(act.selectionStart, act.selectionEnd);
+        if (txt) return txt;
+      }
+    }
+  }
+
+  // 2. Check window.getSelection()
+  if (window.getSelection) {
+    var sel = window.getSelection();
+    if (sel && sel.toString) {
+      var s = sel.toString();
+      if (s) return s;
+    }
+  }
+
+  // 3. Fallback for document.selection
+  if (document.selection && document.selection.createRange) {
+    var r = document.selection.createRange();
+    if (r && r.text) return r.text;
+  }
+
+  return '';
+}
+
+/* ── Right-Click Smart Copy/Paste Handler ────────────────────────── */
+function setupRightClickCopyPaste() {
+  document.addEventListener('contextmenu', function(e) {
+    // Respect elements that have a custom contextual handler and already called preventDefault
+    if (e.defaultPrevented) return;
+
+    var selText = getSelectedTextOnInterface();
+    if (selText && selText.length > 0) {
+      // Condition 1: Text is selected on interface -> COPY
+      e.preventDefault();
+      copyToClipboard(selText, '✓ Copied to clipboard!');
+      return;
+    }
+
+    // Condition 2: No text selected. If right-clicked on an input field -> PASTE
+    var target = e.target;
+    if (!target) return;
+
+    var tag = (target.tagName || '').toUpperCase();
+    var isInput = (tag === 'INPUT' && target.type !== 'button' && target.type !== 'submit' && target.type !== 'checkbox' && target.type !== 'radio' && target.type !== 'file');
+    var isTextarea = (tag === 'TEXTAREA');
+    var isEditable = target.isContentEditable || (target.getAttribute && target.getAttribute('contenteditable') === 'true') || !!target.closest('[contenteditable="true"]');
+
+    if (isInput || isTextarea || isEditable) {
+      e.preventDefault();
+      if (target.disabled || target.readOnly) return;
+
+      var actualTarget = (isInput || isTextarea) ? target : (target.closest('[contenteditable="true"]') || target);
+
+      readFromClipboard().then(function(clipText) {
+        if (!clipText) {
+          toast('Clipboard is empty', 'warn');
+          return;
+        }
+
+        actualTarget.focus();
+
+        var inserted = false;
+        try {
+          inserted = document.execCommand('insertText', false, clipText);
+        } catch (err) {}
+
+        if (!inserted && (isInput || isTextarea)) {
+          var start = (typeof actualTarget.selectionStart === 'number') ? actualTarget.selectionStart : actualTarget.value.length;
+          var end = (typeof actualTarget.selectionEnd === 'number') ? actualTarget.selectionEnd : start;
+          var val = actualTarget.value;
+          actualTarget.value = val.substring(0, start) + clipText + val.substring(end);
+          actualTarget.selectionStart = actualTarget.selectionEnd = start + clipText.length;
+        } else if (!inserted && isEditable) {
+          var range = window.getSelection ? window.getSelection().getRangeAt(0) : null;
+          if (range) {
+            range.deleteContents();
+            range.insertNode(document.createTextNode(clipText));
+          }
+        }
+
+        actualTarget.dispatchEvent(new Event('input', { bubbles: true }));
+        actualTarget.dispatchEvent(new Event('change', { bubbles: true }));
+
+        if (actualTarget.id === 'sql-editor') {
+          if (typeof syncSqlLines === 'function') syncSqlLines();
+        } else if (actualTarget.id === 'sql-editor-b') {
+          if (typeof syncSqlLinesSecondary === 'function') syncSqlLinesSecondary();
+        } else if (actualTarget.id === 'cr-sql') {
+          if (typeof syncCrSqlLines === 'function') syncCrSqlLines();
+        }
+
+        toast('✓ Pasted from clipboard!');
+      });
+    }
+  }, false);
+}
+
 /* ── Toast ──────────────────────────────────────────────────────────── */
 var _toastTimer = null;
 function toast(msg, type) {
@@ -996,6 +1122,15 @@ function onTableChange(skipFilter) {
     if (btd) btd.classList.add('hidden');
     if (atb) atb.classList.add('hidden');
     if (feh) feh.classList.remove('hidden');
+    _selectedTables = [];
+    var activeTab = _tabs.find(function(t) { return t.id === _activeTabId; });
+    if (activeTab) {
+      activeTab.activeTable = '';
+      activeTab.selectedTables = [];
+    }
+    renderLeftPanelTableMultiSelect();
+    updateTableBadge();
+    updateAiContextTableDropdown();
     renderSchemaTree([]);
     refreshOpenSchemaPanel();
     return;
@@ -1006,9 +1141,17 @@ function onTableChange(skipFilter) {
   if (btd) btd.classList.remove('hidden');
   if (feh) feh.classList.add('hidden');
 
-  if (!_selectedTables || !_selectedTables.length) {
+  if (!_selectedTables || !_selectedTables.length || _selectedTables.indexOf(_activeTable) === -1) {
     _selectedTables = [_activeTable];
   }
+  var activeTab = _tabs.find(function(t) { return t.id === _activeTabId; });
+  if (activeTab) {
+    activeTab.activeTable = _activeTable;
+    activeTab.selectedTables = _selectedTables.slice();
+  }
+  renderLeftPanelTableMultiSelect();
+  updateTableBadge();
+  updateAiContextTableDropdown();
   renderSchemaTree(_allSchemaData);
   refreshOpenSchemaPanel();
 
@@ -5116,29 +5259,47 @@ function restoreTabState(tabId, pane) {
     _joinClauses = tab.joinClauses ? JSON.parse(JSON.stringify(tab.joinClauses)) : [];
     _tableColumns = tab.tableColumns ? tab.tableColumns.slice() : [];
 
-    var sel = document.getElementById('table-select');
-    if (sel && _activeTable) sel.value = _activeTable;
+    closeActiveMultiTablePopover();
+    closeActiveAiContextPopover();
+    closeActiveSearchablePopover();
 
-    var atb = document.getElementById('active-table-badge');
-    var atn = document.getElementById('active-table-name');
+    var sel = document.getElementById('table-select');
+    if (sel) sel.value = _activeTable || '';
+
+    // Synchronize Left Panel Table Selector to active tab's tables
+    renderLeftPanelTableMultiSelect();
+
+    // Synchronize Join Bar if in multi-table join mode
+    var jbar = document.getElementById('join-bar');
+    var jlbl = document.getElementById('join-tables-label');
+    if (_joinClauses && _joinClauses.length > 0) {
+      if (jbar) jbar.classList.remove('hidden');
+      if (jlbl) jlbl.textContent = _selectedTables.join(' ⋈ ');
+      renderJoinClauses();
+    } else {
+      if (jbar) jbar.classList.add('hidden');
+    }
+
+    // Update Table Badge in Navbar & hints
+    updateTableBadge();
     var btd = document.getElementById('btn-drop-table');
     var feh = document.getElementById('filter-empty-hint');
-    if (atn) atn.textContent = _activeTable;
-    if (_activeTable) {
-      if (atb) atb.classList.remove('hidden');
-      if (btd) btd.classList.remove('hidden');
-      if (feh) feh.classList.add('hidden');
-    } else {
-      if (atb) atb.classList.add('hidden');
-      if (btd) btd.classList.add('hidden');
-      if (feh) feh.classList.remove('hidden');
-    }
+    if (btd) btd.classList.toggle('hidden', _selectedTables.length > 1 || !_activeTable);
+    if (feh) feh.classList.toggle('hidden', _selectedTables.length > 0);
 
     renderSchemaTree(_allSchemaData);
     refreshOpenSchemaPanel();
 
-    rebuildSortDropdown();
-    buildAggDropdowns();
+    if (_activeTable && (!_tableColumns || !_tableColumns.length)) {
+      apiCall('get_table_columns', _activeTable).then(function(cols) {
+        _tableColumns = cols || [];
+        rebuildSortDropdown();
+        buildAggDropdowns();
+      }).catch(function(){});
+    } else {
+      rebuildSortDropdown();
+      buildAggDropdowns();
+    }
 
     _selectPills = tab.selectPills ? JSON.parse(JSON.stringify(tab.selectPills)) : [];
     renderSelectPills();
@@ -5572,6 +5733,9 @@ function setFocusedPane(pane) {
       if (sel && _activeTable) sel.value = _activeTable;
       var atn = document.getElementById('active-table-name');
       if (atn) atn.textContent = _activeTable || '—';
+      renderLeftPanelTableMultiSelect();
+      updateAiContextTableDropdown();
+      updateTableBadge();
       renderSchemaTree(_allSchemaData);
       refreshOpenSchemaPanel();
     }
@@ -5588,6 +5752,9 @@ function setFocusedPane(pane) {
       if (sel && _activeTable) sel.value = _activeTable;
       var atn = document.getElementById('active-table-name');
       if (atn) atn.textContent = _activeTable || '—';
+      renderLeftPanelTableMultiSelect();
+      updateAiContextTableDropdown();
+      updateTableBadge();
       renderSchemaTree(_allSchemaData);
       refreshOpenSchemaPanel();
     }
@@ -5975,7 +6142,7 @@ function openAiContextMultiPopover(trigger) {
   popover.className = 'multi-table-popover';
   popover.style.top = (rect.bottom + 3) + 'px';
   popover.style.right = (window.innerWidth - rect.right) + 'px';
-  popover.style.width = Math.max(rect.width, 260) + 'px';
+  popover.style.width = Math.max(rect.width, 270) + 'px';
 
   popover.addEventListener('wheel', function(e) { e.stopPropagation(); }, { passive: true });
 
@@ -5994,11 +6161,20 @@ function openAiContextMultiPopover(trigger) {
     '</div>';
   popover.appendChild(header);
 
+  var searchWrap = document.createElement('div');
+  searchWrap.className = 'searchable-select-search-wrap';
+  var searchInput = document.createElement('input');
+  searchInput.type = 'text';
+  searchInput.className = 'searchable-select-search-input';
+  searchInput.placeholder = '🔍 Search tables…';
+  searchWrap.appendChild(searchInput);
+  popover.appendChild(searchWrap);
+
   var listEl = document.createElement('div');
   listEl.className = 'multi-table-list';
   popover.appendChild(listEl);
 
-  function populate() {
+  function populate(term) {
     listEl.innerHTML = '';
 
     if (!allTables.length) {
@@ -6006,13 +6182,25 @@ function openAiContextMultiPopover(trigger) {
       return;
     }
 
-    allTables.forEach(function(tbl) {
+    var filtered = allTables.filter(function(t) {
+      return !term || t.toLowerCase().indexOf(term.toLowerCase()) !== -1;
+    });
+
+    if (!filtered.length) {
+      listEl.innerHTML = '<div style="padding:12px;text-align:center;color:var(--text-dim);font-size:10px">No tables match search</div>';
+      return;
+    }
+
+    filtered.forEach(function(tbl) {
+      var sObj = _allSchemaData.find(function(s) { return s.table === tbl; });
+      var colCount = sObj ? sObj.columns.filter(function(c) { return !c.name.startsWith('_'); }).length : 0;
       var isChecked = (currentCtx === '__ALL__') || (Array.isArray(currentCtx) && currentCtx.indexOf(tbl) !== -1);
       var row = document.createElement('div');
       row.className = 'multi-table-item';
       row.innerHTML =
         '<input type="checkbox" ' + (isChecked ? 'checked' : '') + ' tabindex="-1">' +
-        '<span class="multi-table-item-name">' + esc(tbl) + '</span>';
+        '<span class="multi-table-item-name">' + esc(tbl) + '</span>' +
+        '<span class="multi-table-item-count">' + colCount + ' cols</span>';
 
       var cb = row.querySelector('input[type="checkbox"]');
       row.onclick = function(e) {
@@ -6029,7 +6217,7 @@ function openAiContextMultiPopover(trigger) {
           currentCtx.splice(idx, 1);
         }
         syncTableSelection(currentCtx);
-        populate();
+        populate(searchInput.value.trim());
       };
       listEl.appendChild(row);
     });
@@ -6039,20 +6227,26 @@ function openAiContextMultiPopover(trigger) {
     e.preventDefault();
     currentCtx = allTables.slice();
     syncTableSelection(currentCtx);
-    populate();
+    populate(searchInput.value.trim());
   };
 
   header.querySelector('#ai-ctx-none').onclick = function(e) {
     e.preventDefault();
     currentCtx = [];
     syncTableSelection([]);
-    populate();
+    populate(searchInput.value.trim());
   };
 
-  populate();
+  searchInput.oninput = function() {
+    populate(searchInput.value.trim());
+  };
+
+  populate('');
   document.body.appendChild(popover);
   _activeAiContextPopover = { popover: popover, trigger: trigger };
   trigger.classList.add('active');
+
+  setTimeout(function() { searchInput.focus(); }, 15);
 }
 
 function clearActiveTabAiChat() {
@@ -7025,6 +7219,7 @@ function setupHandleV(hId, pId) {
    ───────────────────────────────────────────────────────────────────── */
 document.addEventListener('DOMContentLoaded', function() {
   initResizableHandles();
+  setupRightClickCopyPaste();
 
   // Button bindings
   on('btn-browse',        'click', browseFile);

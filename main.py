@@ -66,7 +66,38 @@ import core.db as db   # noqa: E402
 from api import Api     # noqa: E402
 
 
+def _patch_qt_feature_permission() -> None:
+    """Fix bug in pywebview's Qt platform where setFeaturePermission is called with int instead of enum."""
+    try:
+        from webview.platforms import qt
+        if hasattr(qt, "BrowserView") and hasattr(qt.BrowserView, "WebPage"):
+            def safe_onFeaturePermissionRequested(self, url, feature):
+                try:
+                    policy_granted = getattr(qt.QWebPage.PermissionPolicy, "PermissionGrantedByUser", None)
+                    policy_denied = getattr(qt.QWebPage.PermissionPolicy, "PermissionDeniedByUser", None)
+                    if policy_granted is None:
+                        policy_granted = 1
+                    if policy_denied is None:
+                        policy_denied = 2
+
+                    media_features = (
+                        getattr(qt.QWebPage.Feature, "MediaAudioCapture", None),
+                        getattr(qt.QWebPage.Feature, "MediaVideoCapture", None),
+                        getattr(qt.QWebPage.Feature, "MediaAudioVideoCapture", None),
+                    )
+                    if feature in media_features:
+                        self.setFeaturePermission(url, feature, policy_granted)
+                    else:
+                        self.setFeaturePermission(url, feature, policy_denied)
+                except Exception:
+                    pass
+            qt.BrowserView.WebPage.onFeaturePermissionRequested = safe_onFeaturePermissionRequested
+    except Exception:
+        pass
+
+
 def _run_app() -> None:
+    _patch_qt_feature_permission()
     # ── Set persistent user-data directory before init_db ──────────────
     data_dir = _get_user_data_dir()
     os.makedirs(data_dir, exist_ok=True)
